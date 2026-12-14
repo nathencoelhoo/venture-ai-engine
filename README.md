@@ -53,7 +53,7 @@ flowchart LR
 Requires Python 3.11+.
 
 ```bash
-git clone https://github.com/YOUR_GITHUB_USERNAME/venture-ai-engine.git
+git clone https://github.com/nathencoelhoo/venture-ai-engine.git
 cd venture-ai-engine
 
 # with uv (recommended)
