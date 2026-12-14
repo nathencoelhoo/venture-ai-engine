@@ -45,7 +45,7 @@ from src.waterfall.models import (
 )
 
 
-def dec(value: str | int) -> Decimal:
+def dec(value: Decimal | str | int) -> Decimal:
     return Decimal(str(value))
 
 
