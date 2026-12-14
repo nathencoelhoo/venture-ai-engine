@@ -2,7 +2,7 @@
 
 **A local-first AI venture intelligence, technical diligence and deal-structuring engine for funds that back AI founders.**
 
-[![CI](https://github.com/YOUR_GITHUB_USERNAME/venture-ai-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/YOUR_GITHUB_USERNAME/venture-ai-engine/actions/workflows/ci.yml)
+[![CI](https://github.com/nathencoelhoo/venture-ai-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/nathencoelhoo/venture-ai-engine/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Ruff](https://img.shields.io/badge/lint-ruff-261230.svg)](https://docs.astral.sh/ruff/)
