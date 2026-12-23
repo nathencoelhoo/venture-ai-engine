@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"
+      xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/"
+      xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <title type="html">ArXiv Query: search_query=all:"Meridian Inference" ...</title>
+  <id>http://arxiv.org/api/example</id>
+  <opensearch:totalResults>37</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <opensearch:itemsPerPage>100</opensearch:itemsPerPage>
+  <entry>
+    <id>http://arxiv.org/abs/2605.01234v2</id>
+    <updated>2026-05-22T08:00:00Z</updated>
+    <published>2026-05-20T17:59:59Z</published>
+    <title>Efficient Speculative
+      Decoding at Scale</title>
+    <summary>Summary text.</summary>
+    <author><name>Ada Example</name></author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2601.05678v1</id>
+    <updated>2026-01-10T08:00:00Z</updated>
+    <published>2026-01-10T08:00:00Z</published>
+    <title>Quantised KV Caches</title>
+    <summary>Summary text.</summary>
+    <author><name>Grace Sample</name></author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/hep-th/9901001v1</id>
+    <updated>2024-03-01T08:00:00Z</updated>
+    <published>2024-03-01T08:00:00Z</published>
+    <title>An Old Paper Outside The Window</title>
+    <summary>Summary text.</summary>
+    <author><name>Old Author</name></author>
+  </entry>
+</feed>

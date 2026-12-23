@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<edgarSubmission>
+  <submissionType>D</submissionType>
+  <primaryIssuer><entityName>Meridian Inference Labs, Inc.</entityName></primaryIssuer>
+  <offeringData>
+    <typeOfFiling>
+      <newOrAmendment><isAmendment>false</isAmendment></newOrAmendment>
+      <dateOfFirstSale><value>2025-08-20</value></dateOfFirstSale>
+    </typeOfFiling>
+    <offeringSalesAmounts>
+      <totalOfferingAmount>10,000,000</totalOfferingAmount>
+      <totalAmountSold>4000000</totalAmountSold>
+      <totalRemaining>6000000</totalRemaining>
+    </offeringSalesAmounts>
+    <investors><totalNumberAlreadyInvested>6</totalNumberAlreadyInvested></investors>
+  </offeringData>
+</edgarSubmission>

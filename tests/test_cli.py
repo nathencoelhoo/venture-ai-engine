@@ -11,7 +11,7 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from src import cli
-from src.core.database import Database
+from src.core.database import CORE_TABLES, MIGRATIONS, RADAR_TABLES, Database
 from src.waterfall.examples import EXAMPLE_DEAL_JSON
 
 runner = CliRunner()
@@ -74,16 +74,17 @@ def test_init_db_creates_schema_and_is_idempotent(tmp_path: Path) -> None:
     first = runner.invoke(cli.app, ["init-db", "--db-path", str(db_path)])
     assert first.exit_code == 0, first.output
     assert db_path.exists()
-    for table in ("companies", "founders", "signals", "deals", "ic_memos"):
+    for table in (*CORE_TABLES, *RADAR_TABLES):
         assert table in first.output
-    assert "applied migration(s): 1, 2, 3" in first.output
+    versions = ", ".join(str(migration.version) for migration in MIGRATIONS)
+    assert f"applied migration(s): {versions}" in first.output
 
     second = runner.invoke(cli.app, ["init-db", "--db-path", str(db_path)])
     assert second.exit_code == 0, second.output
     assert "already up to date" in second.output
 
     with Database(db_path) as db:
-        assert db.schema_version() == 3
+        assert db.schema_version() == MIGRATIONS[-1].version
 
 
 # --------------------------------------------------------------------------------------

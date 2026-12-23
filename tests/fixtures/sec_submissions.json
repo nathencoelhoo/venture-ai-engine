@@ -1,0 +1,18 @@
+{
+  "cik": "1234567",
+  "name": "Meridian Inference Labs, Inc.",
+  "filings": {
+    "recent": {
+      "accessionNumber": [
+        "0001234567-26-000002",
+        "0001234567-25-000009",
+        "0001234567-25-000010",
+        "0001234567-25-000003",
+        "0001234567-20-000001"
+      ],
+      "filingDate": ["2026-02-10", "2025-09-05", "2025-09-30", "2025-05-01", "2020-01-01"],
+      "form": ["D", "D", "D/A", "CORRESP", "D"],
+      "primaryDocument": ["primary_doc.xml", "primary_doc.xml", "primary_doc.xml", "x.htm", "primary_doc.xml"]
+    }
+  }
+}

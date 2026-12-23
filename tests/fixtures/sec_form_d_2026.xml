@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<edgarSubmission xmlns="http://www.sec.gov/edgar/formd">
+  <schemaVersion>X0708</schemaVersion>
+  <submissionType>D</submissionType>
+  <testOrLive>LIVE</testOrLive>
+  <primaryIssuer>
+    <cik>0001234567</cik>
+    <entityName>Meridian Inference Labs, Inc.</entityName>
+    <entityType>Corporation</entityType>
+  </primaryIssuer>
+  <relatedPersonsList>
+    <relatedPersonInfo><relatedPersonName><firstName>Ada</firstName><lastName>Example</lastName></relatedPersonName></relatedPersonInfo>
+    <relatedPersonInfo><relatedPersonName><firstName>Grace</firstName><lastName>Sample</lastName></relatedPersonName></relatedPersonInfo>
+    <relatedPersonInfo><relatedPersonName><firstName>Alan</firstName><lastName>Placeholder</lastName></relatedPersonName></relatedPersonInfo>
+  </relatedPersonsList>
+  <offeringData>
+    <industryGroup><industryGroupType>Other Technology</industryGroupType></industryGroup>
+    <typeOfFiling>
+      <newOrAmendment><isAmendment>false</isAmendment></newOrAmendment>
+      <dateOfFirstSale><value>2026-01-28</value></dateOfFirstSale>
+    </typeOfFiling>
+    <offeringSalesAmounts>
+      <totalOfferingAmount>25000000</totalOfferingAmount>
+      <totalAmountSold>18500000</totalAmountSold>
+      <totalRemaining>6500000</totalRemaining>
+    </offeringSalesAmounts>
+    <investors>
+      <hasNonAccreditedInvestors>false</hasNonAccreditedInvestors>
+      <totalNumberAlreadyInvested>14</totalNumberAlreadyInvested>
+    </investors>
+  </offeringData>
+</edgarSubmission>
