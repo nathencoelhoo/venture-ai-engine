@@ -1,7 +1,9 @@
 # AlphaGraph-AI (`venture-ai-engine`) - Architecture Blueprint
 
-> **Status:** Phase 1 is implemented and tested in this repository. Phases 2 and 3 are
-> specified here as a design contract; nothing in them exists in code yet.
+> **Status:** Phases 1 (deal engine) and 2 (signal radar) are implemented and tested in this
+> repository. Phase 3 (IC swarm and MCP server) is specified here as a design contract and does not
+> exist in code yet. Section 4.3 records what Phase 2 actually does, where it deviates from the
+> original design, and how each data source was verified.
 
 ## 1. Purpose, principles and non-goals
 
@@ -327,17 +329,17 @@ dividends, option strike prices, secondary sales and tax are not modelled. SAFE 
 varies; the engine implements the standard YC post-money form. Use it to reason and negotiate, then
 reconcile against the signed documents and the company's own cap-table tool.
 
-## 4. Phase 2 - Async Signal Radar (design)
+## 4. Phase 2 - Async Signal Radar (implemented)
 
 ### 4.1 Sources and what each contributes
 
-| Source | Endpoint (public) | Signal produced | Notes |
+| Source | Endpoints used | Signals | Politeness and notes |
 |---|---|---|---|
-| GitHub | REST `GET /repos/{owner}/{repo}` for stars; `GET /repos/{owner}/{repo}/stargazers` with `Accept: application/vnd.github.star+json` for `starred_at`; GraphQL for large repos | `github_stars`, `github_stars_velocity` | Authenticated token required for useful limits; respect `X-RateLimit-*` headers; velocity is windowed stars/week with robust smoothing |
-| HuggingFace | Hub API model/dataset/space endpoints | `hf_downloads` (rolling 30-day), `hf_likes` | Downloads are the Hub's own counter; trend over repeated snapshots is the signal, not the absolute number |
-| arXiv | `export.arxiv.org/api/query` (Atom) | `arxiv_papers` | Respect the documented request-spacing guideline (one request every few seconds) |
-| Citations | OpenAlex `works` (`cited_by_count`) or Semantic Scholar Graph API | `arxiv_citations` | arXiv itself has no citation counts; resolve by title/DOI |
-| SEC EDGAR | Daily index / `data.sec.gov` submissions for Form D filings | `sec_form_d` (amount sold; payload holds accession no., offering size, first-sale date, related persons) | A descriptive `User-Agent` with contact details is mandatory; stay far below EDGAR's published request-rate ceiling |
+| GitHub | `GET /repos/{owner}/{repo}`; `GET /orgs/{org}/repos` (falls back to `/users/{user}/repos`); `GET /repos/{owner}/{repo}/stargazers` with `Accept: application/vnd.github.star+json` | `github_stars`; `github_stars_velocity` (stars per week over a 7-day window) | Optional `GITHUB_TOKEN` (anonymous access is 60 requests/hour). Honours `Retry-After` and `X-RateLimit-*`. Velocity walks stargazer pages from newest to oldest and is capped at 10 pages per repository; a capped result is flagged as a lower bound. The listing order is detected from the first page read. |
+| HuggingFace | `GET /api/models` and `/api/datasets` with `author`, `sort=downloads`, `direction=-1`, `limit`, `expand[]=downloads`, `expand[]=likes` | `hf_downloads` (the Hub's rolling 30-day counter) and `hf_likes`, per repository | Optional `HF_TOKEN`. The trend across repeated snapshots matters more than the absolute number. |
+| arXiv | `GET export.arxiv.org/api/query` (Atom) with `search_query`, `sortBy=submittedDate`, `sortOrder=descending`, `max_results` | `arxiv_papers` (papers submitted in the last 365 days, per configured query) | arXiv's terms ask for one request every three seconds and one connection at a time; both are enforced. XML that declares a DTD is refused. |
+| OpenAlex | `GET api.openalex.org/works/doi:10.48550/arXiv.<id>?select=id,cited_by_count` | `arxiv_citations` (sum over the recent papers found above) | arXiv publishes no citation counts, but every arXiv paper has a DataCite DOI that OpenAlex indexes. Optional `OPENALEX_API_KEY` raises the daily budget. |
+| SEC EDGAR | `GET data.sec.gov/submissions/CIK##########.json`, then each `D` / `D/A` filing's `primary_doc.xml` under `www.sec.gov/Archives/edgar/data/...` | `sec_form_d` (amount sold; payload holds accession number, offering size, date of first sale, investor count, industry, related persons) | A declared `User-Agent` with a contact email is mandatory. EDGAR allows 10 requests per second in total, so each of the two SEC hosts is held to 4 per second. The company's CIK must be configured. |
 
 ### 4.2 Architecture
 
@@ -373,12 +375,92 @@ sequenceDiagram
 * **Entity resolution:** `companies.github_org`, `huggingface_org` and `sec_cik` are the join keys.
   Candidate matches (fuzzy name, domain, founder handle) are scored and **queued for human
   confirmation** rather than silently merged; a wrong merge poisons every downstream score.
-* **Scoring:** per-signal robust z-scores within sector and age cohorts, composed into an
-  explainable score (each component stored, nothing opaque). Weights live in versioned config.
-* **Testing:** collectors are tested against recorded HTTP fixtures (no network in CI); property
-  tests assert idempotency and monotonic cumulative counters.
+* **Scoring:** mid-rank percentiles within the tracked cohort, weighted over the signals each
+  company actually has, with every component shown (section 4.3). Scores are not stored: they are
+  a pure function of the stored signals and the versioned weights.
+* **Testing:** collectors run against fixtures through an injected `httpx` transport and a fake
+  clock (no network in CI); tests assert exact backoff schedules, idempotent re-ingestion and
+  credential scoping.
 * **Compliance:** official APIs only; tokens from environment variables, never stored in DuckDB;
   every request carries an identifying `User-Agent`.
+
+### 4.3 Implementation notes
+
+**Modules** (`src/radar/`)
+
+| Module | Responsibility |
+|---|---|
+| `http.py` | `ThrottledClient`: per-host minimum request spacing, per-host concurrency caps, retries with exponential backoff and jitter, `Retry-After` and `X-RateLimit-Reset` handling (a wait longer than the limit raises instead of sleeping), host-scoped credentials. Clock, sleep and random source are injectable. |
+| `models.py` | `RawSignal` (validated against the schema's allowed types and sources), `CompanyTarget`, the `Collector` protocol, `CollectorError`. |
+| `collectors/` | `github.py`, `huggingface.py`, `arxiv.py`, `openalex.py`, `sec.py`. Each returns signals plus warnings; each exposes `applies_to(target)` so companies without the right identifier are skipped. |
+| `runner.py` | Runs every applicable (company, collector) pair concurrently under a semaphore. One failing pair never affects the others; every outcome is written to `collector_runs`. |
+| `store.py` | Idempotent signal inserts (`ON CONFLICT DO NOTHING ... RETURNING id`), target management, the run log and the candidate queue. |
+| `resolve.py` | Deterministic, explainable scoring of possible identifier matches (name similarity 60%, website match 40%) plus GitHub organisation discovery. |
+| `scoring.py` | Explainable company scoring from stored signals. |
+| `cli.py` | The `company` and `radar` command groups. |
+
+**Storage added by migration 4:** `radar_targets` (what to collect for a company: repositories,
+arXiv queries, organisations, CIKs), `collector_runs` (observability: status, counts, warnings and
+errors per run) and `entity_candidates` (the human-review queue). The existing tables were not
+altered.
+
+**Scoring `v1`.** For each company and signal type, take the latest observation per reference
+(per repository, query or filing) and aggregate: `sum` for counters, `max` for `sec_form_d`
+(amendments restate cumulative amounts, so summing would double count). Each metric becomes a
+mid-rank percentile within the cohort, `(average_rank - 0.5) / n * 100`, where ties share a value.
+A metric that fewer than two companies have cannot be ranked: it is shown but not scored, because
+a comparison with nobody carries no information (an earlier draft scored such metrics a neutral
+50, which dragged every company with exclusive data toward the middle and inverted a clear
+ranking; a regression test now guards this). The composite is the weighted mean of the percentiles
+over the signals that could be ranked, `coverage` reports the share of total weight that was
+ranked, and a company with nothing rankable has no score. Weights: star velocity 0.30,
+HuggingFace downloads 0.20, SEC Form D 0.15, GitHub stars 0.10, arXiv papers 0.10, arXiv
+citations 0.10, HuggingFace likes 0.05. Percentiles are relative; interpret scores only across
+several comparable companies.
+
+**Deviations from the original design**
+
+* *Conditional requests (ETag / `If-None-Match`) are not implemented.* Every run fetches fresh
+  data; the rate limiters bound the cost.
+* *Citations are stored with `source = 'arxiv'`* and `payload.provider = 'openalex'`, because the
+  `signals.source` check constraint has no OpenAlex value and DuckDB cannot alter a check
+  constraint in place.
+* *Scoring uses percentiles, not robust z-scores,* because cohorts are small at first and
+  percentiles are easier to explain. Sector and age cohorts are not yet used.
+* *Entity discovery covers GitHub organisations only.* HuggingFace organisations and SEC CIKs are
+  attached with `venture-ai radar target add`; there is no reliable name search for private SEC
+  issuers.
+* *Velocity is bounded.* At most 10 stargazer pages are read per repository; hitting the cap marks
+  the value as a lower bound.
+* *`arxiv_papers` counts one company's queries independently.* Overlapping queries double count
+  shared papers; keep them disjoint.
+
+**Verification status by source.** All five collectors are covered by offline tests. How much
+further each was checked:
+
+| Source | Beyond the offline tests |
+|---|---|
+| GitHub | Request and media-type details checked against GitHub's REST documentation. **Not run against the live API** during the build: the anonymous quota of the build environment's shared IP was exhausted. |
+| HuggingFace | Query parameters (`author`, `sort`, `direction`, `limit`, `expand[]`) checked against the Hub documentation. Not run live. |
+| arXiv | Rate and single-connection rules checked against arXiv's terms of use. Not run live. |
+| OpenAlex | Lookup form (`doi:` prefix, `select`, optional key) checked against OpenAlex's documentation. Not run live. |
+| SEC EDGAR | User-Agent, rate ceiling and the submissions endpoint checked against SEC documentation. The Form D XML field names come from the published schema as the author knows it; the element-level specification could not be opened, so they are the least verified part. A missing or non-numeric field produces a warning in the run log, never a wrong number. |
+
+The test fixtures under `tests/fixtures/` are hand-built from the documented formats, not
+recordings of live responses. The first live run may reveal differences; if it does, add the real
+(redacted) response as a fixture and extend the parser tests.
+
+**Command reference**
+
+| Command | Purpose |
+|---|---|
+| `venture-ai company add NAME [--sector --stage --website --github-org --hf-org --sec-cik]` | Add a tracked company |
+| `venture-ai company list` | List companies with identifiers and signal counts |
+| `venture-ai radar target add --company NAME --type TYPE VALUE` | Register a repository (`owner/repo`), arXiv query, organisation or CIK |
+| `venture-ai radar run [--company NAME] [--source github\|huggingface\|arxiv\|sec] --contact EMAIL` | Collect and store signals; exits non-zero if any collector failed |
+| `venture-ai radar signals / runs / score [--explain]` | Inspect stored signals, the run log, and the explainable ranking |
+| `venture-ai radar discover --company NAME` | Search GitHub for the company's organisation and queue matches |
+| `venture-ai radar candidates / confirm ID / reject ID` | Review the queue; confirming registers the identifier as a target |
 
 ## 5. Phase 3 - Multi-agent IC memo swarm and MCP server (design)
 
@@ -467,7 +549,7 @@ flowchart LR
   it (for example `alphagraph`) with a single search-and-replace plus the `[project.scripts]` and
   `[tool.hatch]` entries.
 
-## 7. Verification strategy (Phase 1)
+## 7. Verification strategy
 
 | Layer | Technique |
 |---|---|
@@ -478,6 +560,11 @@ flowchart LR
 | Boundary | Pydantic rejection matrix (unknown keys, bad types, out-of-range values), example file consistency |
 | CLI | `CliRunner` end-to-end tests at a fixed console width |
 | Test quality | The engine was mutation-checked: deliberately breaking pool top-up, SAFE regime selection, conversion, participation caps, seniority, pro-rata, liquidation multiple and the margin multiple each caused test failures |
+| Radar HTTP layer | Exact sleep schedules under a fake clock: per-host spacing, exponential backoff with jitter bounds, `Retry-After` (seconds and HTTP date), GitHub rate-limit reset, refusal to wait beyond the limit, retry exhaustion, per-host concurrency caps, and proof that credentials are sent only to their own host |
+| Collectors | Offline against fixtures through an injected transport: pagination and window arithmetic, both stargazer orderings checked against ground truth, truncation flags, partial failures as warnings, defensive XML parsing (namespaces, `Indefinite` amounts, DTD refusal) |
+| Storage and runner | Re-running with the same timestamp inserts nothing; a later run adds new observations; one failing collector does not affect others; concurrency is bounded; unexpected exceptions are logged, not raised |
+| Scoring | Percentiles and composites checked against hand-computed values; ties, cohorts of one, empty input and determinism |
+| Live services | See section 4.3: only offline and documentation checks so far |
 
 ## 8. Decision log
 
@@ -492,3 +579,10 @@ flowchart LR
 | D7 | Never `UPDATE` parent rows in helpers | Avoids DuckDB delete+insert vs foreign-key conflicts |
 | D8 | DuckDB to Polars via cursor rows, not Arrow | No `pyarrow` dependency in Phase 1 |
 | D9 | Source-agnostic SAFE conversion into shadow preferred | Matches how SAFEs actually convert and keeps the waterfall generic |
+| D10 | `httpx.AsyncClient` behind a small `ThrottledClient` | Politeness (spacing, caps, backoff) lives in one tested place; collectors stay simple |
+| D11 | Inject clock, sleep and transport | Timing behaviour is asserted exactly instead of waited for; no network in CI |
+| D12 | Idempotency in the database (`UNIQUE` + `ON CONFLICT DO NOTHING`) | Safe to re-run or resume; the database is the single source of truth |
+| D13 | Identifier matches are queued for a human, never auto-linked | A wrong merge poisons every downstream score |
+| D14 | Scores are computed, not stored | Reproducible from stored signals and versioned weights; nothing to go stale |
+| D15 | Reject XML that declares a DTD instead of adding a dependency | The services involved never need entities; removes the class of attack cheaply |
+| D16 | Cap in-flight requests per host, not just spacing | arXiv's terms require one connection at a time; spacing alone cannot guarantee that |
