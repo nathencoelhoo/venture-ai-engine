@@ -61,7 +61,13 @@ PARTICIPATION_TYPES = ("none", "full", "capped")
 RECOMMENDATIONS = ("strong_pass", "pass", "watch", "invest", "strong_invest")
 
 CORE_TABLES = ("companies", "founders", "signals", "deals", "ic_memos")
+RADAR_TABLES = ("radar_targets", "collector_runs", "entity_candidates")
 VIEWS = ("v_latest_signals", "v_company_funding")
+
+RADAR_TARGET_TYPES = ("github_org", "github_repo", "huggingface_org", "sec_cik", "arxiv_query")
+CANDIDATE_SOURCES = ("github_org", "huggingface_org", "sec_cik")
+CANDIDATE_STATUSES = ("pending", "confirmed", "rejected")
+RUN_STATUSES = ("ok", "failed")
 
 
 def _in_list(values: Sequence[str]) -> str:
@@ -257,6 +263,55 @@ MIGRATIONS: tuple[Migration, ...] = (
             FROM companies AS c
             LEFT JOIN deals AS d ON d.company_id = c.id
             GROUP BY c.id, c.name
+            """,
+        ),
+    ),
+    Migration(
+        version=4,
+        name="radar_tables",
+        statements=(
+            "CREATE SEQUENCE IF NOT EXISTS seq_radar_targets START 1",
+            "CREATE SEQUENCE IF NOT EXISTS seq_collector_runs START 1",
+            "CREATE SEQUENCE IF NOT EXISTS seq_entity_candidates START 1",
+            f"""
+            CREATE TABLE radar_targets (
+                id BIGINT PRIMARY KEY DEFAULT nextval('seq_radar_targets'),
+                company_id BIGINT NOT NULL REFERENCES companies (id),
+                target_type VARCHAR NOT NULL
+                    CHECK (target_type IN ({_in_list(RADAR_TARGET_TYPES)})),
+                value VARCHAR NOT NULL CHECK (length(trim(value)) > 0),
+                created_at TIMESTAMP NOT NULL DEFAULT current_timestamp,
+                UNIQUE (company_id, target_type, value)
+            )
+            """,
+            f"""
+            CREATE TABLE collector_runs (
+                id BIGINT PRIMARY KEY DEFAULT nextval('seq_collector_runs'),
+                company_id BIGINT NOT NULL REFERENCES companies (id),
+                collector VARCHAR NOT NULL CHECK (length(trim(collector)) > 0),
+                status VARCHAR NOT NULL CHECK (status IN ({_in_list(RUN_STATUSES)})),
+                started_at TIMESTAMP NOT NULL,
+                finished_at TIMESTAMP NOT NULL,
+                signals_inserted INTEGER NOT NULL DEFAULT 0 CHECK (signals_inserted >= 0),
+                signals_duplicate INTEGER NOT NULL DEFAULT 0 CHECK (signals_duplicate >= 0),
+                detail VARCHAR,
+                CHECK (finished_at >= started_at)
+            )
+            """,
+            f"""
+            CREATE TABLE entity_candidates (
+                id BIGINT PRIMARY KEY DEFAULT nextval('seq_entity_candidates'),
+                company_id BIGINT NOT NULL REFERENCES companies (id),
+                source VARCHAR NOT NULL CHECK (source IN ({_in_list(CANDIDATE_SOURCES)})),
+                external_id VARCHAR NOT NULL CHECK (length(trim(external_id)) > 0),
+                score DECIMAL(5, 4) NOT NULL CHECK (score >= 0 AND score <= 1),
+                reasons JSON,
+                status VARCHAR NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ({_in_list(CANDIDATE_STATUSES)})),
+                created_at TIMESTAMP NOT NULL DEFAULT current_timestamp,
+                resolved_at TIMESTAMP,
+                UNIQUE (company_id, source, external_id)
+            )
             """,
         ),
     ),

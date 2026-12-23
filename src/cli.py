@@ -22,6 +22,7 @@ from rich.table import Table
 from src import __version__
 from src.core.database import DEFAULT_DB_PATH, Database, MigrationError
 from src.core.persistence import save_simulation
+from src.radar.cli import company_app, radar_app
 from src.waterfall.engine import (
     build_share_classes,
     run_waterfall,
@@ -47,6 +48,8 @@ app = typer.Typer(
     add_completion=False,
 )
 console = Console()
+app.add_typer(company_app, name="company")
+app.add_typer(radar_app, name="radar")
 
 DbPathOption = Annotated[
     Path,
