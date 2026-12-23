@@ -9,9 +9,10 @@
 [![Mypy: strict](https://img.shields.io/badge/types-mypy%20strict-2a6db2.svg)](https://mypy-lang.org/)
 [![DuckDB](https://img.shields.io/badge/storage-DuckDB-FFF000.svg)](https://duckdb.org/)
 
-> **Phase 1 of 3 is implemented here:** the deterministic deal and waterfall engine, DuckDB schema
-> with migrations, the CLI, and CI. Phases 2 (signal radar) and 3 (IC swarm + MCP) are specified in
-> [`DESIGN.md`](DESIGN.md) and are not built yet.
+> **Phases 1 and 2 of 3 are implemented here:** the deterministic deal and waterfall engine, the
+> DuckDB schema with migrations, the CLI, CI, and the async signal radar (GitHub, HuggingFace,
+> arXiv/OpenAlex and SEC Form D collectors, with explainable scoring). Phase 3 (IC memo swarm and MCP
+> server) is specified in [`DESIGN.md`](DESIGN.md) and is not built yet.
 
 ## Why this exists
 
@@ -38,7 +39,7 @@ flowchart LR
         CLI --> DB[("DuckDB\ncompanies, founders, signals,\ndeals, ic_memos")]
         ENG --> DB
     end
-    subgraph Phase2["Phase 2 - planned"]
+    subgraph Phase2["Phase 2 - implemented"]
         RADAR["Async Signal Radar\nGitHub, HuggingFace,\narXiv, SEC Form D"] --> DB
     end
     subgraph Phase3["Phase 3 - planned"]
@@ -68,6 +69,9 @@ venture-ai init-db                    # create ./data/venture_ai.duckdb and appl
 venture-ai simulate-deal --example    # SAFEs -> Series A -> waterfall -> AI margin stress
 ```
 
+On Windows PowerShell, activate the environment with `.venv\Scripts\Activate.ps1` instead of
+`source .venv/bin/activate`.
+
 Run the quality gates exactly as CI does:
 
 ```bash
@@ -95,6 +99,7 @@ See [`examples/sample_ai_seed_round.json`](examples/sample_ai_seed_round.json). 
 
 ```jsonc
 {
+  "company": "Meridian Inference Labs",
   "common_holders": [{ "name": "Founder A (CEO)", "shares": 4500000, "kind": "founder" }],
   "unissued_pool": 1000000,
   "safes": [
@@ -113,6 +118,52 @@ See [`examples/sample_ai_seed_round.json`](examples/sample_ai_seed_round.json). 
 
 Unknown keys are rejected, so a typo like `valuaton_cap` is an error, never a silent default.
 `participation` is `none`, `full` or `capped` (with `participation_cap_multiple`).
+
+## Signal radar (Phase 2)
+
+The radar collects public signals about the companies you track, stores them in DuckDB, and ranks
+them with a score you can fully explain.
+
+| Source | Signal |
+|---|---|
+| GitHub | Stars and star velocity (stars per week) per repository |
+| HuggingFace | 30-day downloads and likes per model and dataset |
+| arXiv + OpenAlex | Papers in the last year and their citations |
+| SEC EDGAR | Form D private-placement filings (amount sold, date, investors) |
+
+```bash
+# who you are (required: SEC EDGAR rejects anonymous clients) and optional API tokens
+export VENTURE_AI_CONTACT=you@example.com
+export GITHUB_TOKEN=...          # optional but strongly recommended (60 -> 5,000 requests/hour)
+export HF_TOKEN=...              # optional
+export OPENALEX_API_KEY=...      # optional
+
+venture-ai company add "Meridian Inference Labs" --github-org meridian-ai --hf-org meridian
+venture-ai radar target add --company "Meridian Inference Labs" --type arxiv_query 'all:"Meridian Inference"'
+venture-ai radar target add --company "Meridian Inference Labs" --type sec_cik 1234567
+
+venture-ai radar run                 # collect (re-running is safe: signals are de-duplicated)
+venture-ai radar signals             # latest stored observations
+venture-ai radar score --explain     # ranked, with every component visible
+venture-ai radar runs                # run log: what succeeded, failed, and why
+```
+
+In Windows PowerShell set the variables with `$env:VENTURE_AI_CONTACT = "you@example.com"`.
+
+**Finding the right accounts.** `venture-ai radar discover --company NAME` searches GitHub for the
+company's organisation and queues likely matches. Nothing is linked automatically: review with
+`venture-ai radar candidates`, then `confirm ID` or `reject ID`.
+
+**Reading the score.** Each metric becomes a percentile within the companies you track, and the
+score is the weighted mean over the signals that could be ranked (`coverage` shows how much of
+the total weight that was). A metric needs at least two companies to be ranked at all, and with
+only a couple of companies the numbers are not meaningful; track a handful of comparable
+companies before reading anything into a ranking. The full method is in
+[`DESIGN.md`](DESIGN.md) section 4.3.
+
+**Politeness built in.** Per-host request spacing, retries with backoff, `Retry-After` and
+GitHub rate-limit handling, a one-connection cap for arXiv, SEC requests kept under EDGAR's
+10-per-second ceiling, and credentials that are only ever sent to their own host.
 
 ## What the example produces
 
@@ -163,6 +214,14 @@ venture-ai-engine/
 │   ├── core/
 │   │   ├── database.py            # DuckDB init, migration manager, typed writes
 │   │   └── persistence.py         # save a simulated deal to DuckDB
+│   ├── radar/                     # Phase 2: async signal radar
+│   │   ├── http.py                # throttled, retrying HTTP client
+│   │   ├── collectors/            # github, huggingface, arxiv, openalex, sec
+│   │   ├── runner.py              # concurrent, failure-isolated runs
+│   │   ├── store.py               # idempotent persistence, run log, candidate queue
+│   │   ├── resolve.py             # entity-match scoring and GitHub org discovery
+│   │   ├── scoring.py             # explainable composite score
+│   │   └── cli.py                 # `company` and `radar` commands
 │   └── waterfall/
 │       ├── models.py              # frozen dataclasses (stdlib only)
 │       ├── engine.py              # SAFE conversion, Series A, waterfall, margin stress (stdlib only)
@@ -174,7 +233,10 @@ venture-ai-engine/
     ├── test_database.py           # schema integrity, migrations, constraints, persistence
     ├── test_schemas.py            # validation matrix
     ├── test_frames.py             # Polars frames
-    └── test_cli.py                # end-to-end CLI
+    ├── test_cli.py                # end-to-end CLI
+    ├── test_radar_*.py            # HTTP client, collectors, storage, scoring, runner, CLI
+    ├── radar_support.py           # fake web, fake clock, client factory (offline tests)
+    └── fixtures/                  # hand-built arXiv, SEC and HuggingFace samples
 ```
 
 The importable package is `src` (matching the layout above). See `DESIGN.md` section 6 if you want
@@ -185,7 +247,7 @@ to rename it before publishing to PyPI.
 | Phase | Theme | Status | Deliverables |
 |---|---|---|---|
 | **1** | Foundation, deal and waterfall engine, CI | Implemented | DuckDB schema + migrations, stacked post-money SAFEs, Series A conversion with option pool shuffle, 1x / participating / capped waterfall, pro-rata, AI margin stress tester, Rich CLI, `ruff` + `mypy --strict` + `pytest` CI |
-| **2** | Async Signal Radar | Planned | GitHub stars velocity, HuggingFace downloads, arXiv/OpenAlex citations, SEC Form D filings; rate-limited async collectors; entity resolution; explainable scoring; recorded-fixture tests |
+| **2** | Async Signal Radar | Implemented | GitHub stars and velocity, HuggingFace downloads, arXiv/OpenAlex citations, SEC Form D filings; rate-limited async collectors; entity-match queue with human review; explainable scoring; run log; offline fixture tests |
 | **3** | IC Memo Swarm + MCP | Planned | Bull/Bear/Diligence/Structuring/Red-team agents grounded in stored evidence, IC Chair memo to `ic_memos`, Claude MCP server exposing the engine and the data |
 
 ## Scope and honesty
@@ -193,6 +255,12 @@ to rename it before publishing to PyPI.
 * Models the standard YC **post-money** SAFE and NVCA-style preferred. Pre-money SAFEs, notes, MFN
   terms, anti-dilution, cumulative dividends and option strikes are not modelled (see `DESIGN.md`
   section 3.7). Always reconcile against the signed documents.
+* The radar's collectors are fully tested offline against fixtures built from the services'
+  documented formats. Only documentation checks, not live runs, back the HuggingFace, arXiv,
+  OpenAlex and SEC collectors so far, and the SEC Form D field names are the least verified part;
+  see `DESIGN.md` section 4.3 for the per-source status. Your first live run may surface
+  differences.
+* Scores are relative to the companies you track and are a prioritisation aid, not a valuation.
 * Nothing here is investment, legal or tax advice.
 
 ## License
