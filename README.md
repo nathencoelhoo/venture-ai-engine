@@ -134,7 +134,7 @@ them with a score you can fully explain.
 ```bash
 # who you are (required: SEC EDGAR rejects anonymous clients) and optional API tokens
 export VENTURE_AI_CONTACT=you@example.com
-export GITHUB_TOKEN=...          # optional but strongly recommended (60 -> 5,000 requests/hour)
+export GITHUB_TOKEN=...          # needed for star velocity (see below); also lifts the 60/hour limit
 export HF_TOKEN=...              # optional
 export OPENALEX_API_KEY=...      # optional
 
@@ -149,6 +149,34 @@ venture-ai radar runs                # run log: what succeeded, failed, and why
 ```
 
 In Windows PowerShell set the variables with `$env:VENTURE_AI_CONTACT = "you@example.com"`.
+
+**GitHub token.** GitHub's stargazers endpoint answers `401 Requires authentication` to anonymous
+requests, so star velocity is only collected when `GITHUB_TOKEN` is set. Without it you still get
+each repository's star count, and the run log says that velocity was skipped. A fine-grained token
+with read access to public repositories is enough. Anonymous access is also limited to 60
+requests per hour per IP address, shared with everyone behind the same address.
+
+**Running on Google Colab.** Colab works well for a first run (Python 3.11 or newer is required;
+Colab currently provides it):
+
+```python
+!git clone https://github.com/nathencoelhoo/venture-ai-engine.git
+%cd venture-ai-engine
+!pip install -q -e .
+
+import os
+from google.colab import userdata          # add GITHUB_TOKEN under the key icon (Secrets)
+os.environ["COLUMNS"] = "180"
+os.environ["VENTURE_AI_CONTACT"] = "you@example.com"
+os.environ["GITHUB_TOKEN"] = userdata.get("GITHUB_TOKEN")
+
+!venture-ai company add "Hugging Face" --github-org huggingface --hf-org huggingface
+!venture-ai radar run
+!venture-ai radar runs
+```
+
+Never paste a token into a cell. Files under `/content` disappear when the runtime resets, so
+copy `data/venture_ai.duckdb` to Google Drive if you want to keep your data.
 
 **Finding the right accounts.** `venture-ai radar discover --company NAME` searches GitHub for the
 company's organisation and queues likely matches. Nothing is linked automatically: review with
@@ -256,10 +284,10 @@ to rename it before publishing to PyPI.
   terms, anti-dilution, cumulative dividends and option strikes are not modelled (see `DESIGN.md`
   section 3.7). Always reconcile against the signed documents.
 * The radar's collectors are fully tested offline against fixtures built from the services'
-  documented formats. Only documentation checks, not live runs, back the HuggingFace, arXiv,
-  OpenAlex and SEC collectors so far, and the SEC Form D field names are the least verified part;
-  see `DESIGN.md` section 4.3 for the per-source status. Your first live run may surface
-  differences.
+  documented formats. HuggingFace has also been run live. GitHub has been run live for stars
+  (velocity needs a token and has not been run live yet). arXiv, OpenAlex and SEC rest on
+  documentation checks and fixtures so far, and the SEC Form D field names are the least
+  verified part; see `DESIGN.md` section 4.3 for the per-source status.
 * Scores are relative to the companies you track and are a prioritisation aid, not a valuation.
 * Nothing here is investment, legal or tax advice.
 
