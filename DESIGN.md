@@ -335,7 +335,7 @@ reconcile against the signed documents and the company's own cap-table tool.
 
 | Source | Endpoints used | Signals | Politeness and notes |
 |---|---|---|---|
-| GitHub | `GET /repos/{owner}/{repo}`; `GET /orgs/{org}/repos` (falls back to `/users/{user}/repos`); `GET /repos/{owner}/{repo}/stargazers` with `Accept: application/vnd.github.star+json` | `github_stars`; `github_stars_velocity` (stars per week over a 7-day window) | Optional `GITHUB_TOKEN` (anonymous access is 60 requests/hour). Honours `Retry-After` and `X-RateLimit-*`. Velocity walks stargazer pages from newest to oldest and is capped at 10 pages per repository; a capped result is flagged as a lower bound. The listing order is detected from the first page read. |
+| GitHub | `GET /repos/{owner}/{repo}`; `GET /orgs/{org}/repos` (falls back to `/users/{user}/repos`); `GET /repos/{owner}/{repo}/stargazers` with `Accept: application/vnd.github.star+json` | `github_stars`; `github_stars_velocity` (stars per week over a 7-day window) | `GITHUB_TOKEN` is required for velocity: the stargazers endpoint answers `401 Requires authentication` to anonymous requests, so without a token only stars are collected. Anonymous access is also limited to 60 requests/hour per IP address, shared with everyone behind it. Honours `Retry-After` and `X-RateLimit-*`. Velocity walks stargazer pages from newest to oldest and is capped at 10 pages per repository; a capped result is flagged as a lower bound. The listing order is detected from the first page read. |
 | HuggingFace | `GET /api/models` and `/api/datasets` with `author`, `sort=downloads`, `direction=-1`, `limit`, `expand[]=downloads`, `expand[]=likes` | `hf_downloads` (the Hub's rolling 30-day counter) and `hf_likes`, per repository | Optional `HF_TOKEN`. The trend across repeated snapshots matters more than the absolute number. |
 | arXiv | `GET export.arxiv.org/api/query` (Atom) with `search_query`, `sortBy=submittedDate`, `sortOrder=descending`, `max_results` | `arxiv_papers` (papers submitted in the last 365 days, per configured query) | arXiv's terms ask for one request every three seconds and one connection at a time; both are enforced. XML that declares a DTD is refused. |
 | OpenAlex | `GET api.openalex.org/works/doi:10.48550/arXiv.<id>?select=id,cited_by_count` | `arxiv_citations` (sum over the recent papers found above) | arXiv publishes no citation counts, but every arXiv paper has a DataCite DOI that OpenAlex indexes. Optional `OPENALEX_API_KEY` raises the daily budget. |
@@ -432,6 +432,11 @@ several comparable companies.
   issuers.
 * *Velocity is bounded.* At most 10 stargazer pages are read per repository; hitting the cap marks
   the value as a lower bound.
+* *Velocity is optional and never costs the stars.* A live run showed that velocity needs
+  authentication and that an early version discarded already-fetched star counts when it failed.
+  Now a velocity failure becomes a warning, a 401, 403 or rate limit stops further velocity
+  attempts for that run, and the star counts are always kept. Errors carry the server's own
+  message so such failures are self-explanatory.
 * *`arxiv_papers` counts one company's queries independently.* Overlapping queries double count
   shared papers; keep them disjoint.
 
@@ -440,8 +445,8 @@ further each was checked:
 
 | Source | Beyond the offline tests |
 |---|---|
-| GitHub | Request and media-type details checked against GitHub's REST documentation. **Not run against the live API** during the build: the anonymous quota of the build environment's shared IP was exhausted. |
-| HuggingFace | Query parameters (`author`, `sort`, `direction`, `limit`, `expand[]`) checked against the Hub documentation. Not run live. |
+| GitHub | **Run live, anonymously (Google Colab):** the organisation repository listing worked and the stargazers endpoint answered `401 Requires authentication`, which was reproduced from a second network. That finding changed the design: velocity is now collected only with a token, and a velocity failure no longer discards the stars. Velocity *with* a token has not been run live yet. |
+| HuggingFace | **Run live (Google Colab, 2026-12-24):** models and datasets of the `huggingface` organisation were listed and 78 signals were stored, with plausible values. Query parameters had also been checked against the Hub documentation. |
 | arXiv | Rate and single-connection rules checked against arXiv's terms of use. Not run live. |
 | OpenAlex | Lookup form (`doi:` prefix, `select`, optional key) checked against OpenAlex's documentation. Not run live. |
 | SEC EDGAR | User-Agent, rate ceiling and the submissions endpoint checked against SEC documentation. The Form D XML field names come from the published schema as the author knows it; the element-level specification could not be opened, so they are the least verified part. A missing or non-numeric field produces a warning in the run log, never a wrong number. |
@@ -564,7 +569,7 @@ flowchart LR
 | Collectors | Offline against fixtures through an injected transport: pagination and window arithmetic, both stargazer orderings checked against ground truth, truncation flags, partial failures as warnings, defensive XML parsing (namespaces, `Indefinite` amounts, DTD refusal) |
 | Storage and runner | Re-running with the same timestamp inserts nothing; a later run adds new observations; one failing collector does not affect others; concurrency is bounded; unexpected exceptions are logged, not raised |
 | Scoring | Percentiles and composites checked against hand-computed values; ties, cohorts of one, empty input and determinism |
-| Live services | See section 4.3: only offline and documentation checks so far |
+| Live services | See section 4.3: HuggingFace verified live; GitHub verified for stars only; arXiv, OpenAlex and SEC not yet |
 
 ## 8. Decision log
 
@@ -586,3 +591,4 @@ flowchart LR
 | D14 | Scores are computed, not stored | Reproducible from stored signals and versioned weights; nothing to go stale |
 | D15 | Reject XML that declares a DTD instead of adding a dependency | The services involved never need entities; removes the class of attack cheaply |
 | D16 | Cap in-flight requests per host, not just spacing | arXiv's terms require one connection at a time; spacing alone cannot guarantee that |
+| D17 | An optional signal's failure never discards a required one | The first live run lost already-fetched star counts when velocity (which needs authentication) failed |
