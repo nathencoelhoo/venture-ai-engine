@@ -183,6 +183,72 @@ def test_github_velocity_is_correct_whichever_way_stargazers_are_ordered(
     assert pages == (["3", "1", "2"] if newest_first else ["3", "2"])
 
 
+def github_two_repos() -> FakeWeb:
+    web = FakeWeb()
+    for name in ("a", "b"):
+        full = f"acme/{name}"
+        web.route("api.github.com", f"/repos/{full}", json_ok(repo_payload(full, 50)))
+    return web
+
+
+def test_github_velocity_can_be_switched_off_and_says_why() -> None:
+    web = github_two_repos()
+    output = run(GitHubCollector(velocity=False), target(github_repos=("acme/a",)), web)
+    assert [s.signal_type for s in output.signals] == ["github_stars"]
+    assert web.calls("api.github.com", "/repos/acme/a/stargazers") == []
+    assert any("GITHUB_TOKEN" in warning for warning in output.warnings)
+
+
+def test_github_keeps_stars_when_the_stargazers_endpoint_requires_authentication() -> None:
+    """Seen live: anonymous stargazer requests get 401 'Requires authentication'."""
+    web = github_two_repos()
+    unauthorised = json_ok({"message": "Requires authentication", "status": "401"}, status=401)
+    web.route("api.github.com", "/repos/acme/a/stargazers", unauthorised)
+    web.route("api.github.com", "/repos/acme/b/stargazers", unauthorised)
+
+    output = run(GitHubCollector(), target(github_repos=("acme/a", "acme/b")), web)
+
+    assert [s.source_ref for s in by_type(output, "github_stars")] == ["acme/a", "acme/b"]
+    assert by_type(output, "github_stars_velocity") == []
+    assert any("Requires authentication" in warning for warning in output.warnings)
+    # after the first 401 it stops asking: the answer would be the same for every repository
+    assert len(web.calls("api.github.com", "/repos/acme/a/stargazers")) == 1
+    assert web.calls("api.github.com", "/repos/acme/b/stargazers") == []
+
+
+def test_github_keeps_stars_when_velocity_hits_a_rate_limit() -> None:
+    web = github_two_repos()
+    limited = json_ok(
+        {"message": "API rate limit exceeded"},
+        status=403,
+        headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "99999999999"},
+    )
+    web.route("api.github.com", "/repos/acme/a/stargazers", limited)
+
+    output = run(GitHubCollector(), target(github_repos=("acme/a", "acme/b")), web)
+
+    assert len(by_type(output, "github_stars")) == 2
+    assert by_type(output, "github_stars_velocity") == []
+    assert any("rate limit exceeded" in warning for warning in output.warnings)
+    assert web.calls("api.github.com", "/repos/acme/b/stargazers") == []
+
+
+def test_github_repository_specific_velocity_failures_do_not_stop_other_repositories() -> None:
+    web = github_two_repos()
+    web.route(
+        "api.github.com",
+        "/repos/acme/a/stargazers",
+        json_ok({"message": "pagination is limited for this resource"}, status=422),
+    )
+    web.route("api.github.com", "/repos/acme/b/stargazers", stargazer_pages({1: []}))
+
+    output = run(GitHubCollector(), target(github_repos=("acme/a", "acme/b")), web)
+
+    assert len(by_type(output, "github_stars")) == 2
+    assert [s.source_ref for s in by_type(output, "github_stars_velocity")] == ["acme/b"]
+    assert any("acme/a" in w and "pagination is limited" in w for w in output.warnings)
+
+
 def test_github_flags_truncated_velocity_when_the_page_cap_is_hit() -> None:
     web = FakeWeb()
     web.route("api.github.com", "/repos/acme/engine", json_ok(repo_payload("acme/engine", 250)))
@@ -289,9 +355,15 @@ def test_github_applicability_and_validation() -> None:
     assert collector.applies_to(target(github_org="acme"))
     assert collector.applies_to(target(github_repos=("a/b",)))
     assert not collector.applies_to(target())
-    for kwargs in ({"max_repos": 0}, {"window_days": 0}, {"max_pages": 0}, {"per_page": 101}):
+    invalid: list[Callable[[], object]] = [
+        lambda: GitHubCollector(max_repos=0),
+        lambda: GitHubCollector(window_days=0),
+        lambda: GitHubCollector(max_pages=0),
+        lambda: GitHubCollector(per_page=101),
+    ]
+    for factory in invalid:
         with pytest.raises(ValueError):
-            GitHubCollector(**kwargs)
+            factory()
 
 
 # --------------------------------------------------------------------------------------

@@ -240,6 +240,49 @@ def test_client_errors_without_rate_limit_hints_are_not_retried(status: int) -> 
     assert asyncio.run(scenario()) == 1
 
 
+def test_errors_include_the_servers_own_explanation() -> None:
+    async def fail(handler: Handler) -> HttpStatusError:
+        web = FakeWeb()
+        web.route("api.test", "/x", handler)
+        async with make_client(web) as client:
+            with pytest.raises(HttpStatusError) as info:
+                await client.get("https://api.test/x")
+        return info.value
+
+    json_error = asyncio.run(fail(json_ok({"message": "Requires authentication"}, status=401)))
+    assert json_error.detail == "Requires authentication"
+    assert str(json_error) == "HTTP 401 from https://api.test/x: Requires authentication"
+
+    text_error = asyncio.run(fail(text_ok("  bad\n   gateway  \n", status=422)))
+    assert text_error.detail == "bad gateway"
+
+    long_error = asyncio.run(fail(text_ok("x" * 5000, status=400)))
+    assert len(long_error.detail) == 200
+
+    empty = asyncio.run(fail(status_only(401)))
+    assert empty.detail == ""
+    assert str(empty) == "HTTP 401 from https://api.test/x"  # no dangling colon
+
+
+def test_rate_limit_errors_include_the_servers_explanation() -> None:
+    async def scenario() -> None:
+        web, clock = FakeWeb(), FakeClock()
+        limited = json_ok(
+            {"message": "API rate limit exceeded for 1.2.3.4"},
+            status=403,
+            headers={
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(int(clock.wall_now) + 3_000),
+            },
+        )
+        web.route("api.test", "/x", limited)
+        async with make_client(web, clock) as client:
+            await client.get("https://api.test/x")
+
+    with pytest.raises(RateLimitedError, match="API rate limit exceeded for 1.2.3.4"):
+        asyncio.run(scenario())
+
+
 def test_invalid_json_is_an_http_error() -> None:
     async def scenario() -> None:
         web = FakeWeb()

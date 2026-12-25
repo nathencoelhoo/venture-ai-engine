@@ -22,6 +22,13 @@ def wide_console(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(radar_cli, "console", Console(width=240, color_system=None))
 
 
+@pytest.fixture(autouse=True)
+def clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests must never depend on (or leak) a developer's real tokens or contact address."""
+    for name in ("GITHUB_TOKEN", "HF_TOKEN", "OPENALEX_API_KEY", "VENTURE_AI_CONTACT"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def web(monkeypatch: pytest.MonkeyPatch) -> FakeWeb:
     """A fake internet that replaces the production HTTP client."""
@@ -160,8 +167,9 @@ def test_run_requires_a_contact_email(db_path: Path, web: FakeWeb) -> None:
 
 
 def test_run_collects_signals_and_the_other_commands_report_them(
-    db_path: Path, web: FakeWeb
+    db_path: Path, web: FakeWeb, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")  # star velocity needs authentication
     add_acme(db_path)
     github_routes(web)
     hf_routes(web)
@@ -225,7 +233,10 @@ def test_run_rejects_unknown_sources_and_companies(db_path: Path, web: FakeWeb) 
     assert "unknown company" in output
 
 
-def test_run_exits_non_zero_when_a_collector_fails(db_path: Path, web: FakeWeb) -> None:
+def test_run_exits_non_zero_when_a_collector_fails(
+    db_path: Path, web: FakeWeb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
     add_acme(db_path)
     github_routes(web)
     web.route("huggingface.co", "/api/models", status_only(401))
@@ -236,6 +247,36 @@ def test_run_exits_non_zero_when_a_collector_fails(db_path: Path, web: FakeWeb) 
         assert db.count("signals") == 2  # github still succeeded
     _, runs = invoke(db_path, "radar", "runs")
     assert "HttpStatusError" in runs
+
+
+def test_without_a_github_token_stars_are_kept_and_velocity_is_skipped(
+    db_path: Path, web: FakeWeb
+) -> None:
+    """GitHub answers 401 to anonymous stargazer requests (seen in a real run)."""
+    add_acme(db_path)
+    github_routes(web)
+    code, output = invoke(db_path, "radar", "run", extra=[*CONTACT, "--source", "github"])
+    assert code == 0, output
+    assert web.calls("api.github.com", "/repos/acme/engine/stargazers") == []
+    with Database(db_path) as db:
+        types = [r[0] for r in db.conn.execute("SELECT signal_type FROM signals").fetchall()]
+    assert types == ["github_stars"]
+    assert "set GITHUB_TOKEN" in output  # the run log tells the user how to fix it
+    assert "set GITHUB_TOKEN" in invoke(db_path, "radar", "runs")[1]
+
+
+def test_with_a_github_token_velocity_is_attempted(
+    db_path: Path, web: FakeWeb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    add_acme(db_path)
+    github_routes(web)
+    code, output = invoke(db_path, "radar", "run", extra=[*CONTACT, "--source", "github"])
+    assert code == 0, output
+    assert web.calls("api.github.com", "/repos/acme/engine/stargazers") != []  # velocity attempted
+    with Database(db_path) as db:
+        types = sorted(r[0] for r in db.conn.execute("SELECT signal_type FROM signals").fetchall())
+    assert types == ["github_stars", "github_stars_velocity"]
 
 
 def test_run_with_no_companies_says_so(db_path: Path, web: FakeWeb) -> None:
