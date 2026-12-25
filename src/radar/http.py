@@ -45,10 +45,12 @@ class NotFoundError(HttpError):
 class HttpStatusError(HttpError):
     """A non-retryable error status (for example 401, 403 without rate-limit hints, 422)."""
 
-    def __init__(self, url: str, status_code: int) -> None:
-        super().__init__(f"HTTP {status_code} from {url}")
+    def __init__(self, url: str, status_code: int, detail: str = "") -> None:
+        message = f"HTTP {status_code} from {url}"
+        super().__init__(f"{message}: {detail}" if detail else message)
         self.url = url
         self.status_code = status_code
+        self.detail = detail
 
 
 class RateLimitedError(HttpError):
@@ -109,6 +111,17 @@ class RateLimiter:
             if start > now:
                 await self._sleep(start - now)
             self._next_slot[host] = start + interval
+
+
+def _error_detail(response: httpx.Response) -> str:
+    """The server's own explanation of an error: a JSON ``message`` or the start of the body."""
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    message = data.get("message") if isinstance(data, dict) else None
+    text = message if isinstance(message, str) and message else response.text
+    return " ".join(text.split())[:200]
 
 
 def _parse_float(value: str | None) -> float | None:
@@ -224,9 +237,10 @@ class ThrottledClient:
             return None
 
         if wait > policy.max_rate_limit_wait:
+            detail = _error_detail(response)
             raise RateLimitedError(
                 f"server asked us to wait {wait:.0f}s (limit {policy.max_rate_limit_wait:.0f}s) "
-                f"for {response.request.url.host}"
+                f"for {response.request.url.host}" + (f": {detail}" if detail else "")
             )
         return wait
 
@@ -260,7 +274,7 @@ class ThrottledClient:
                         raise NotFoundError(f"404 Not Found: {url}")
                     maybe_wait = self._retry_delay(response, attempt)
                     if maybe_wait is None:
-                        raise HttpStatusError(url, response.status_code)
+                        raise HttpStatusError(url, response.status_code, _error_detail(response))
                     failure = f"HTTP {response.status_code}"
                     wait = maybe_wait
             if attempt < policy.max_attempts:

@@ -137,7 +137,8 @@ def _build_collectors(sources: list[str], contact: str) -> list[Collector]:
     if unknown:
         raise typer.BadParameter(f"unknown source(s) {unknown}; choose from {list(SOURCES)}")
     available: dict[str, Collector] = {
-        "github": GitHubCollector(),
+        # GitHub answers 401 to anonymous stargazer requests, so velocity needs a token.
+        "github": GitHubCollector(velocity=bool(os.environ.get("GITHUB_TOKEN"))),
         "huggingface": HuggingFaceCollector(),
         "arxiv": ArxivCollector(
             openalex_mailto=contact, openalex_api_key=os.environ.get("OPENALEX_API_KEY")

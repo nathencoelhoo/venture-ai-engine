@@ -13,7 +13,13 @@ import math
 from datetime import datetime, timedelta
 from typing import Any
 
-from src.radar.http import NotFoundError, ThrottledClient
+from src.radar.http import (
+    HttpError,
+    HttpStatusError,
+    NotFoundError,
+    RateLimitedError,
+    ThrottledClient,
+)
 from src.radar.models import (
     CollectorError,
     CollectorOutput,
@@ -43,6 +49,7 @@ class GitHubCollector:
         window_days: int = 7,
         per_page: int = 100,
         max_pages: int = 10,
+        velocity: bool = True,
     ) -> None:
         if max_repos < 1 or window_days < 1 or max_pages < 1:
             raise ValueError("max_repos, window_days and max_pages must be >= 1")
@@ -52,6 +59,7 @@ class GitHubCollector:
         self._window_days = window_days
         self._per_page = per_page
         self._max_pages = max_pages
+        self._velocity = velocity
 
     def applies_to(self, target: CompanyTarget) -> bool:
         return bool(target.github_org) or bool(target.github_repos)
@@ -79,6 +87,12 @@ class GitHubCollector:
             raise CollectorError("no GitHub repositories could be read for this company")
 
         signals: list[RawSignal] = []
+        velocity_enabled = self._velocity
+        if not velocity_enabled:
+            warnings.append(
+                "star velocity not collected: GitHub requires authentication for the "
+                "stargazers endpoint (set GITHUB_TOKEN)"
+            )
         for full_name, stars in repos:
             signals.append(
                 RawSignal(
@@ -91,12 +105,22 @@ class GitHubCollector:
                     payload={"repo": full_name},
                 )
             )
+            if not velocity_enabled:
+                continue
             try:
                 gained, pages, truncated = await self._stars_in_window(
                     client, full_name, stars, now
                 )
             except NotFoundError:
                 warnings.append(f"stargazers for {full_name} were not found")
+                continue
+            except HttpError as error:
+                # The stars are already safe; losing velocity must not lose them.
+                warnings.append(f"{full_name}: star velocity unavailable ({error})")
+                if isinstance(error, RateLimitedError) or (
+                    isinstance(error, HttpStatusError) and error.status_code in (401, 403)
+                ):
+                    velocity_enabled = False  # it would fail for every remaining repository too
                 continue
             signals.append(
                 RawSignal(
